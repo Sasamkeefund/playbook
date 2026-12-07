@@ -2,7 +2,7 @@ name: Nightly Scan (S1-S7) + Paper Trade
 
 on:
   schedule:
-    - cron: '0 22 * * 1-5'
+    - cron: '17 22 * * 1-5'   # 2026-12-07：避開整點（GitHub 整點最多人用，最易遲）
   workflow_dispatch:
 
 permissions:

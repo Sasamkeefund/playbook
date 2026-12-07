@@ -624,6 +624,19 @@ def _busy(iv, key, day):
 def _exit_day(ch, res):
     return _bar_dates(ch)[res["exit"][0]] if res.get("exit") else None
 
+# 2026-12-07（Sasa 同意）：唔補記「遲咗先發現」嘅成交。
+#   S3 / S5 / S6 / S1V1 每晚重計最近 30 日訊號；數據改咗（例如拆股、Yahoo 修正）可以令舊訊號今晚先「出現」，
+#   於是記咗 10 月嘅 AMCR、PEP —— 嗰陣你根本睇唔到，唔係 forward test。
+#   成交日早過最新數據超過 LATE_FILL_DAYS 個交易日，而之前一直冇記 → 唔補記。（漏咗一兩晚 scan 仲記得返）
+LATE_FILL_DAYS = 3
+
+def _too_late(tk, grp, sig, dates, k):
+    lag = len(dates) - 1 - k
+    if lag > LATE_FILL_DAYS:
+        print(f"  {grp} {tk}：訊號 {sig} 喺 {dates[k]} 成交，但今晚先發現（遲咗 {lag} 個交易日），唔補記")
+        return True
+    return False
+
 def open_s6_auto(data, charts, open_pos, closed):
     groups = [g for g, _ in S6_GROUPS.values()]
     done = set()
@@ -655,6 +668,8 @@ def open_s6_auto(data, charts, open_pos, closed):
             cancel += 1
             continue
         k, entry = st["k"], st["px"]
+        if _too_late(tk, grp, sig, dates, k):
+            continue
         if _busy(iv, (tk, grp), dates[k]):
             print(f"  S6 {tk} [{grp}]：突破 {sig} 喺 {dates[k]} 成交，但嗰日已經揸緊同一組，唔再入")
             continue
@@ -781,6 +796,8 @@ def open_auto(strat, data, charts, open_pos, closed):
         k, entry = st["k"], st["px"]
         if conf and dates[k] < S5C_START:
             continue          # 確認先入只做 forward test：上線前已經入咗場嘅唔記
+        if _too_late(tk, grp, sig, dates, k):
+            continue
         if _busy(iv, (tk, grp), dates[k]):
             print(f"  {strat} {tk} [{grp}]：訊號 {sig} 喺 {dates[k]} 成交，但嗰日已經揸緊同一組，唔再入")
             continue
@@ -875,6 +892,8 @@ def open_s1v1_auto(data, stocks, charts, open_pos, closed):
             cancel += 1
             continue
         k, entry = st["k"], st["px"]
+        if _too_late(tk, grp, sig, dates, k):
+            continue
         if _busy(iv, (tk, grp), dates[k]):
             print(f"  S1V1 {tk}：訊號 {sig} 喺 {dates[k]} 成交，但嗰日已經揸緊，唔再入")
             continue
@@ -1065,6 +1084,81 @@ def close_stale_data(open_pos, closed, charts, session):
             json.dump(cache, fh, ensure_ascii=False, indent=1, sort_keys=True)
             fh.write("\n")
 
+# ════════════════════════════════════════════════════════════════
+# 2026-12-07（Sasa 同意）：執好記錄
+#   1. 重複記錄：10/22 嗰晚讀唔到 Google Sheet，S5S / S5S2 / S6C 有 13 張記咗兩次；
+#      GRMN S1A0 有 −1.45R（舊計法）同 −1.00R（盤中止蝕）兩張，每晚「重新計」都改唔到。
+#   2. 遲咗補記：AMCR、PEP（S5S / S5S2）係 12/02–03 先記嘅 10 月訊號 → 標「唔計戰績」。
+#   做法：同一隻股 + 同一組 + 同一入場日 + 同一入場價嘅已平倉記錄全部刪走，再讀一次 sheet 確認刪晒，
+#   先記返一張（有「盤中止蝕」標記嗰張優先）。刪唔晒就唔記返，下晚再試，唔會越整越多。
+# ════════════════════════════════════════════════════════════════
+LATE_VOID = {("AMCR", "S5S", "2026-10-22"), ("AMCR", "S5S2", "2026-10-22"),
+             ("PEP", "S5S", "2026-10-23"), ("PEP", "S5S2", "2026-10-23")}
+LATE_VOID_NOTE = "遲咗補記（10 月訊號，12 月先記）"
+
+def _rec_key(x):
+    try:
+        e = round(float(x.get("entry")), 2)
+    except (TypeError, ValueError):
+        e = x.get("entry")
+    return (x.get("ticker"), x.get("group"), _iso(x.get("entryDate")), e)
+
+def fix_records(open_pos, closed):
+    autos = _auto_groups()
+    by_key = {}
+    for x in closed:
+        if x.get("group") in autos:
+            by_key.setdefault(_rec_key(x), []).append(x)
+    todo = []                                    # (key, 全部記錄, 留低嗰張, 新原因)
+    for key, xs in by_key.items():
+        tk, grp, ed, _ = key
+        late = (tk, grp, ed) in LATE_VOID and not any(VOID_TAG in str(x.get("reason") or "") for x in xs)
+        if len(xs) < 2 and not late:
+            continue
+        keep = next((x for x in xs if STOP_MARK in str(x.get("state") or "")), xs[0])
+        reason = str(keep.get("reason") or "")
+        if late:
+            reason = f"{reason}｜{LATE_VOID_NOTE}，{VOID_TAG}"
+        todo.append((key, xs, keep, reason))
+    if not todo:
+        return
+    for key, xs, keep, _ in todo:
+        for _ in xs:
+            gv_post({"action": "paper_remove", "ticker": keep["ticker"], "group": keep["group"],
+                     "entry": keep.get("entry"), "status": "closed"})
+    pf = gv_get("paper_list")
+    left = None
+    if isinstance(pf, dict) and isinstance(pf.get("closed"), list):
+        left = {}
+        for x in pf["closed"]:
+            left[_rec_key(x)] = left.get(_rec_key(x), 0) + 1
+    for key, xs, keep, reason in todo:
+        tk, grp = keep["ticker"], keep["group"]
+        if left is not None and left.get(key, 0):
+            print(f"⚠️ 執記錄 [{grp}] {tk}：刪咗 {len(xs)} 次仲有 {left[key]} 張，今晚唔記返，下晚再試")
+            continue
+        payload = {"action": "paper_open", "ticker": tk, "group": grp, "state": keep.get("state", ""),
+                   "entryDate": _iso(keep.get("entryDate")), "entry": keep.get("entry"), "stop": keep.get("stop"),
+                   "t1": keep.get("t1", ""), "t2": keep.get("t2", "")}
+        for k in ("bonus", "rsi", "trend", "pullback", "spy1m", "m1"):
+            if k in keep:
+                payload[k] = keep[k]
+        gv_post(payload)
+        if str(keep.get("t1hit", "")).upper() == "Y":
+            gv_post({"action": "paper_t1hit", "ticker": tk, "group": grp, "t1hit": "Y"})
+        pct = keep.get("pct")
+        if pct in (None, ""):
+            e, s, r = _num(keep.get("entry")), _num(keep.get("stop")), _num(keep.get("r"))
+            pct = round(r * (e - s) / e * 100, 1) if None not in (e, s, r) and e else ""
+        gv_post({"action": "paper_close", "ticker": tk, "group": grp, "exitDate": _iso(keep.get("exitDate")),
+                 "exitPx": keep.get("exitPx"), "reason": reason, "r": keep.get("r"), "pct": pct})
+        for x in xs:
+            closed.remove(x)
+        q = dict(keep); q["reason"] = reason
+        closed.append(q)
+        what = "標「唔計戰績」" if VOID_TAG in reason else f"{len(xs)} 張變 1 張"
+        print(f"執記錄 [{grp}] {tk} 入場 {key[2]}：{what}（R={keep.get('r')}）")
+
 def main():
     # 1. 攞最新 scan data
     data = json.load(open("data.json"))
@@ -1087,9 +1181,14 @@ def main():
 
     # 2. 攞現有 paper 持倉（Google Sheet "Paper" tab）
     pf = gv_get("paper_list")
+    # 2026-12-07：讀唔到 sheet 就即刻停 —— 10/22 試過讀唔到，當咗冇記錄，13 張單記多咗一次
+    if not isinstance(pf, dict) or not isinstance(pf.get("open"), list) or not isinstance(pf.get("closed"), list):
+        print("❌ 讀唔到 Google Sheet（paper_list），今晚乜都唔做，避免重複記錄")
+        return
     open_pos = pf.get("open", [])      # [{ticker, entry, stop, entryDate, group}]
     closed = pf.get("closed", [])      # 已平倉
 
+    fix_records(open_pos, closed)
     cleanup_old_s1_auto(open_pos, closed)
     cleanup_backfill(open_pos, closed)
     migrate_intraday_stops(open_pos, closed, charts)

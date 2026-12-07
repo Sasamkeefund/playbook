@@ -1343,16 +1343,32 @@ def _last_bar_date(h):
     return datetime.fromtimestamp(t[-1], timezone.utc).strftime("%Y-%m-%d") if t and t[-1] else None
 
 _TARGET_SESSION = None   # main() 設定：每隻股最少要有呢日嘅 bar
+_CAP_SESSION = None      # main() 設定：最近一個已經收市嘅交易日；之後嘅 bar 唔要
+
+def _trim_after(h, last_day):
+    """2026-12-07：唔要 last_day 之後嘅 bar。GitHub 排程有時遲成十幾個鐘，12/02 嗰次喺美股開緊市先行，
+    用咗半日 K 線當收市（S1 訊號、Limit 價都錯）。而家美股未收市（紐約 16:15 前）嗰日嘅 bar 一律唔用。"""
+    if not h or not last_day:
+        return h
+    t = h.get("time") or []
+    n = len(t)
+    while n and t[n - 1] and datetime.fromtimestamp(t[n - 1], timezone.utc).strftime("%Y-%m-%d") > last_day:
+        n -= 1
+    if n == len(t):
+        return h
+    return {k: (v[:n] if isinstance(v, list) else v) for k, v in h.items()}
 
 def fetch_history_fresh(ticker, want=None, tries=2, wait=2.0):
-    """fetch_history + 新鮮度檢查：最後一條 bar 早過 want 就重試（每次網址唔同）。返回最新嗰份。"""
+    """fetch_history + 新鮮度檢查：最後一條 bar 早過 want 就重試（每次網址唔同）。返回最新嗰份。
+    美股未收市嗰日嘅半日 bar 會剪走（_trim_after）。"""
     want = want or _TARGET_SESSION
-    best = fetch_history(ticker)
+    cap = _CAP_SESSION or expected_session()
+    best = _trim_after(fetch_history(ticker), cap)
     if not want or not best or (_last_bar_date(best) or "") >= want:
         return best
     for _ in range(tries):
         time.sleep(wait)
-        h = fetch_history(ticker)
+        h = _trim_after(fetch_history(ticker), cap)
         if h and (_last_bar_date(h) or "") > (_last_bar_date(best) or ""):
             best = h
         if (_last_bar_date(best) or "") >= want:
@@ -2671,8 +2687,9 @@ def get_forex_s1_data(forex_charts):
 
 
 def main():
-    global _TARGET_SESSION
+    global _TARGET_SESSION, _CAP_SESSION
     want = expected_session()
+    _CAP_SESSION = want          # 成次 scan 用同一個收市日界線（唔會中途過咗 16:15 而唔一致）
     load_spy()
     spy_last = _last_bar_date({"time": _SPY_TC[0]}) if _SPY_TC else None
     if spy_last and spy_last < want:
