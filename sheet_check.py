@@ -94,6 +94,28 @@ def main():
                     seen.add(key(x)); U.append(x)
             line += f"\n         去重後 → 強市入場：{stat([x for x in U if regime(x) == '強'])} ｜ 全部入場：{stat(U)}"
         print(line)
+    # 4. 按開單當日大市分（強 / 中 / 弱）；中市再分 SPY 喺 EMA50 上 / 下
+    def spy_vs_e50(x):
+        d = d10(x.get("entryDate"))
+        ks = [k for k in days if k <= d]
+        if not ks:
+            return None
+        v = mr[ks[-1]]
+        return v.get("spy") is not None and v.get("e50") is not None and v["spy"] > v["e50"]
+
+    print("\n== 按開單當日大市分（已平倉，唔計「唔計戰績」）")
+    for grp in ORDER:
+        L = [x for x in ok if x.get("group") == grp]
+        if not L:
+            continue
+        print(f"  {grp:6s} 強：{stat([x for x in L if regime(x) == '強'])} ｜ 中：{stat([x for x in L if regime(x) == '中'])} ｜ 弱：{stat([x for x in L if regime(x) == '弱'])}")
+        if grp in ("S1A0", "S1A1"):
+            M = [x for x in L if regime(x) == "中"]
+            ne = [x for x in M if "業績前" not in str(x.get("state") or "")]
+            print(f"         中市 + 唔係業績前：{stat(ne)}")
+            print(f"         中市、SPY 喺 EMA50 上：{stat([x for x in ne if spy_vs_e50(x)])} ｜ SPY 喺 EMA50 下：{stat([x for x in ne if spy_vs_e50(x) is False])}")
+            S = [x for x in L if regime(x) == "強"]
+            print(f"         強市 + 唔係業績前：{stat([x for x in S if '業績前' not in str(x.get('state') or '')])}")
     others = sorted({x.get("group") for x in cl + op} - set(ORDER))
     if others:
         print("  其他組（人手 / 舊組）：" + "、".join(f"{g} {sum(1 for x in cl + op if x.get('group') == g)} 張" for g in others))
