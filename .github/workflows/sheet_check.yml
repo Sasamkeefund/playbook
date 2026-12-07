@@ -1,0 +1,21 @@
+name: Sheet Check (read-only)
+
+# 只讀檢查 Paper Trade Google Sheet：重複記錄、各組戰績。唔會改任何記錄，淨係人手撳先行。
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install deps
+        run: pip install requests
+      - name: Check sheet
+        run: python sheet_check.py
