@@ -116,6 +116,43 @@ def main():
             print(f"         中市、SPY 喺 EMA50 上：{stat([x for x in ne if spy_vs_e50(x)])} ｜ SPY 喺 EMA50 下：{stat([x for x in ne if spy_vs_e50(x) is False])}")
             S = [x for x in L if regime(x) == "強"]
             print(f"         強市 + 唔係業績前：{stat([x for x in S if '業績前' not in str(x.get('state') or '')])}")
+    # 5. S1 排序研究：邊類 S1 單表現好啲（資金唔夠買晒時揀邊隻）
+    import re
+
+    def num(v):
+        try:
+            return float(v)
+        except (TypeError, ValueError):
+            return None
+
+    def feats(x):
+        st = str(x.get("state") or "")
+        e, s, t1 = num(x.get("entry")), num(x.get("stop")), num(x.get("t1"))
+        rr = (t1 - e) / (e - s) if None not in (e, s, t1) and e > s else None
+        sd = (e - s) / e * 100 if None not in (e, s) and e > s else None
+        m = re.search(r"跌穿([\d.]+)%", st)
+        return {"顏色": "🟢" if "🟢" in st else "🔵",
+                "計劃": "T1全平" if "T1全平" in st else "T1半+T2半",
+                "R:R到T1": None if rr is None else ("<1" if rr < 1 else "1–2" if rr < 2 else "≥2"),
+                "止蝕距離": None if sd is None else ("<2%" if sd < 2 else "2–4%" if sd < 4 else "≥4%"),
+                "Bonus": None if num(x.get("bonus")) is None else ("0–2" if num(x.get("bonus")) <= 2 else "3" if num(x.get("bonus")) == 3 else "4–5"),
+                "趨勢日數": None if num(x.get("trend")) is None else ("3–6" if num(x.get("trend")) < 7 else "7–14" if num(x.get("trend")) < 15 else "15+"),
+                "跌穿深度": None if not m else ("<1%" if float(m.group(1)) < 1 else "1–3%" if float(m.group(1)) < 3 else "≥3%"),
+                "RSI": None if num(x.get("rsi")) is None else ("<50" if num(x.get("rsi")) < 50 else "50–60" if num(x.get("rsi")) < 60 else "≥60")}
+
+    S1 = [x for x in ok if x.get("group") == "S1A0"]
+    sets = {"強市+唔係業績前": [x for x in S1 if regime(x) == "強" and "業績前" not in str(x.get("state") or "")],
+            "全部": S1}
+    print("\n== S1A0 排序研究（每格：張數 勝率 每單期望）")
+    for name in ("顏色", "計劃", "R:R到T1", "止蝕距離", "Bonus", "趨勢日數", "跌穿深度", "RSI"):
+        print(f"  [{name}]")
+        for sname, L in sets.items():
+            buckets = {}
+            for x in L:
+                b = feats(x)[name]
+                if b is not None:
+                    buckets.setdefault(b, []).append(x)
+            print(f"    {sname}：" + " ｜ ".join(f"{b} {stat(v)}" for b, v in sorted(buckets.items())))
     others = sorted({x.get("group") for x in cl + op} - set(ORDER))
     if others:
         print("  其他組（人手 / 舊組）：" + "、".join(f"{g} {sum(1 for x in cl + op if x.get('group') == g)} 張" for g in others))
