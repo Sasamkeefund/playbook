@@ -3,7 +3,13 @@ name: Nightly Scan (S1-S7) + Paper Trade
 on:
   schedule:
     - cron: '17 22 * * 1-5'   # 2026-12-07：避開整點（GitHub 整點最多人用，最易遲）
+    - cron: '47 9 * * 2-6'    # 2026-12-14：後備（12/12 星期五 GitHub 跳咗冇行）；同一日做過嘅唔會重複記單
   workflow_dispatch:
+
+# 同一時間只行一個（同 paper.yml 共用）：兩邊同時寫 Google Sheet 可能會記重複
+concurrency:
+  group: playbook-nightly
+  cancel-in-progress: false
 
 permissions:
   contents: write

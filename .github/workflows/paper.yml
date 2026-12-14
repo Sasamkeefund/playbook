@@ -5,6 +5,11 @@ on:
   schedule:
     - cron: '30 21 * * 1-5'
 
+# 同 scan.yml 共用：同一時間只行一個，避免兩邊同時寫 Google Sheet 記重複
+concurrency:
+  group: playbook-nightly
+  cancel-in-progress: false
+
 permissions:
   contents: write
 
