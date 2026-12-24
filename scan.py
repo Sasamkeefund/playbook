@@ -1629,38 +1629,126 @@ def get_sector_map():
     return {}
 
 
-def get_earnings_calendar(days_back=5, days_forward=7):
-    """
-    Ticker -> 業績日期字串（YYYY-MM-DD）。用 NASDAQ 公開嘅「按日子」業績日曆 API，
-    一次過攞返「嗰日邊啲股出業績」，唔使逐隻股問（1200幾隻淨係問返 ~12 次，唔係1200幾次）。
-    NASDAQ 呢個 API 有時會唔穩（可能要 header 先俾access，或者間唔中404），所以逐日獨立 try/except，
-    一日攞唔到就skip嗰日，唔會累到成個 scan 停擺；亦唔會影響任何價格/策略數據。
-    """
+EARNINGS_EST = set()   # 2026-12-24：業績日係 Yahoo「估計」（公司未確認）嘅股票
+
+
+def _nasdaq_earnings(today, days_back, days_forward):
+    """NASDAQ「按日子」業績日曆（後備）。12/17 起喺 GitHub 次次 timeout → 第一日連唔到就成個放棄，唔好拖慢 scan。"""
     from datetime import timedelta
     out = {}
-    today = datetime.now(timezone.utc).date()
-    headers = {
-        "User-Agent": YF_HEADERS["User-Agent"],
-        "Accept": "application/json",
-    }
+    headers = {"User-Agent": YF_HEADERS["User-Agent"], "Accept": "application/json, text/plain, */*",
+               "Origin": "https://www.nasdaq.com", "Referer": "https://www.nasdaq.com/"}
     for delta in range(-days_back, days_forward + 1):
         day = today + timedelta(days=delta)
-        if day.weekday() >= 5:  # 週末冇交易，唔使問
+        if day.weekday() >= 5:
             continue
         date_str = day.strftime("%Y-%m-%d")
         try:
-            url = f"https://api.nasdaq.com/api/calendar/earnings?date={date_str}"
-            resp = requests.get(url, headers=headers, timeout=12)
-            if resp.status_code != 200:
-                continue
-            data = resp.json()
-            rows = (data.get("data") or {}).get("rows") or []
-            for row in rows:
-                sym = (row.get("symbol") or "").strip().upper()
-                if sym:
-                    out[sym] = date_str
+            resp = requests.get(f"https://api.nasdaq.com/api/calendar/earnings?date={date_str}",
+                                headers=headers, timeout=6)
+        except Exception as e:
+            print(f"  NASDAQ 業績日曆連唔到（{type(e).__name__}），今次唔用")
+            return out
+        if resp.status_code != 200:
+            continue
+        try:
+            rows = (resp.json().get("data") or {}).get("rows") or []
         except Exception:
             continue
+        for row in rows:
+            sym = (row.get("symbol") or "").strip().upper()
+            if sym:
+                out[sym] = date_str
+    return out
+
+
+def _yahoo_earnings(tickers):
+    """Yahoo v7 quote（要 cookie + crumb）：每隻股返回 [(日期, 係咪估計), ...]。
+    已確認：earningsTimestamp = start = end，isEarningsDateEstimate = False。
+    未確認：earningsTimestamp 係上一次（已出）嘅日子，start / end 係下一次嘅估計日子。"""
+    out = {}
+    if not tickers:
+        return out
+    s = requests.Session()
+    s.headers.update({"User-Agent": YF_HEADERS["User-Agent"]})
+    crumb = ""
+    try:
+        s.get("https://fc.yahoo.com", timeout=10)
+    except Exception:
+        pass
+    for host in ("query1", "query2"):
+        try:
+            r = s.get(f"https://{host}.finance.yahoo.com/v1/test/getcrumb", timeout=10)
+            if r.status_code == 200 and r.text and len(r.text.strip()) < 40 and "<" not in r.text:
+                crumb = r.text.strip()
+                break
+        except Exception:
+            continue
+    if not crumb:
+        print("  Yahoo 業績日期：攞唔到 crumb，今次唔用")
+        return out
+    tks = sorted(set(tickers))
+    for i in range(0, len(tks), 100):
+        chunk = tks[i:i + 100]
+        try:
+            r = s.get("https://query1.finance.yahoo.com/v7/finance/quote",
+                      params={"symbols": ",".join(chunk), "crumb": crumb}, timeout=20)
+            res = (r.json().get("quoteResponse") or {}).get("result") or []
+        except Exception as e:
+            print(f"  Yahoo 業績日期第 {i // 100 + 1} 批出錯（{type(e).__name__}）")
+            continue
+        for q in res:
+            sym = (q.get("symbol") or "").upper()
+            off = (q.get("gmtOffSetMilliseconds") or -18000000) / 1000
+            est = bool(q.get("isEarningsDateEstimate"))
+            cands = []
+            for k, is_est in (("earningsTimestamp", False), ("earningsTimestampStart", est),
+                              ("earningsTimestampEnd", est)):
+                ts = q.get(k)
+                if ts:
+                    cands.append((datetime.fromtimestamp(ts + off, timezone.utc).strftime("%Y-%m-%d"), is_est))
+            if sym and cands:
+                out[sym] = cands
+        time.sleep(0.3)
+    return out
+
+
+def get_earnings_calendar(tickers=None, days_back=5, days_forward=7):
+    """
+    Ticker -> 業績日期字串（YYYY-MM-DD）。
+    2026-12-24 起：主要用 Yahoo（每隻股下一次業績日，分「已確認 / 估計」）；NASDAQ 按日子日曆做後備
+    （12/17 起喺 GitHub 連唔到）。兩邊都有就揀最早嗰個未來日子（任何一邊話就快出業績都當有）。
+    揀法：14 日內有未來業績日 → 用佢；否則 5 日內啱啱出咗 → 用嗰日（Dashboard「業績後N日」用）；
+    否則用下一個未來日子。估計嘅日子記入 EARNINGS_EST。
+    """
+    from datetime import timedelta
+    EARNINGS_EST.clear()
+    today = datetime.now(timezone.utc).date()
+    t0, t_back = today.isoformat(), (today - timedelta(days=days_back)).isoformat()
+    t_near = (today + timedelta(days=14)).isoformat()
+    ya = _yahoo_earnings(tickers or [])
+    na = _nasdaq_earnings(today, days_back, days_forward)
+    print(f"  業績日期來源：Yahoo {len(ya)} 隻、NASDAQ {len(na)} 隻")
+    out = {}
+    for sym in set(ya) | set(na):
+        cands = list(ya.get(sym, []))
+        if sym in na:
+            cands.append((na[sym], False))
+        fut = sorted(c for c in cands if c[0] >= t0)
+        rec = sorted(c for c in cands if t_back <= c[0] < t0)
+        pick = None
+        if fut and fut[0][0] <= t_near:
+            pick = fut[0][0]
+        elif rec:
+            pick = rec[-1][0]
+        elif fut:
+            pick = fut[0][0]
+        if not pick:
+            continue
+        out[sym] = pick
+        same = [c for c in cands if c[0] == pick]
+        if same and all(c[1] for c in same):      # 淨係「估計」嘅來源話係呢日
+            EARNINGS_EST.add(sym)
     return out
 
 
@@ -2738,14 +2826,14 @@ def main():
     sector_map = get_sector_map()
 
     print(f"Sector 分類：{len(sector_map)} 隻（淨係 S&P500 成份股有）")
-    earnings_map = get_earnings_calendar()
-    print(f"業績日曆：攞到 {len(earnings_map)} 隻嘅業績日期（可能因為 NASDAQ API 唔穩而係0，唔會影響其他數據）")
     # S7 想要中型爆發股 → 用 Russell 1000；S1-S6 喺 app 度 filter 返 S&P 500
     tickers = get_russell1000_tickers()
     # 確保 S&P 500 全部包到（萬一 IWB 攞唔齊）
     for t in sp500 | ndx:
         if t not in tickers:
             tickers.append(t)
+    earnings_map = get_earnings_calendar(tickers)
+    print(f"業績日曆：攞到 {len(earnings_map)} 隻嘅業績日期（其中 {len(EARNINGS_EST)} 隻係估計；攞唔到唔會影響其他數據）")
     print(f"掃描 {len(tickers)} 隻股（Russell 1000，S&P500={len(sp500)}）…")
 
     prev_ready = load_previous_ready()
@@ -2775,6 +2863,8 @@ def main():
                 rec["sector"] = sector_map.get(t)  # None = 唔喺S&P500入面／攞唔到
                 edate = earnings_map.get(t)
                 rec["earningsDate"] = edate
+                if edate and t in EARNINGS_EST:
+                    rec["earningsEst"] = True       # 2026-12-24：公司未確認，Yahoo 估計
                 if edate:
                     try:
                         days_diff = (datetime.strptime(edate, "%Y-%m-%d").date() - datetime.now(timezone.utc).date()).days

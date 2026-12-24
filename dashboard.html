@@ -496,7 +496,7 @@
       const why=[];
       if(m&&m.regime&&m.regime!=='強')why.push('大市「'+m.regime+'」（只喺大市「強」先做 S1）');
       const g=s1EarnGap(stk&&stk.earningsDate,globalData&&globalData.dataSession);
-      if(g!=null&&g>=0&&g<=7)why.push('業績 '+String(stk.earningsDate).slice(5)+'（入場後 '+g+' 日，業績前 7 日唔入）');
+      if(g!=null&&g>=0&&g<=7)why.push('業績 '+String(stk.earningsDate).slice(5)+'（'+(stk.earningsEst?'估計，':'')+'入場後 '+g+' 日，業績前 7 日唔入）');
       return why.join('、');
     }
     function getVerdict(tab,strat,curClose,stk){

@@ -677,7 +677,7 @@ function s1NextPanel(openP){
     const tips=[];
     if(_dataStale)tips.push('<span style="color:#ff5d6c">⏸ 數據未齊</span>');
     if(weak)tips.push('<span style="color:#ff5d6c">⏸ 大市「'+mk.regime+'」</span>');
-    if(r.earn)tips.push('<span style="color:#ff9838">⚠️ 業績 '+String(r.lv.earningsDate).slice(5)+'（入場後 '+r.eg+' 日）</span>');
+    if(r.earn)tips.push('<span style="color:#ff9838">⚠️ 業績 '+String(r.lv.earningsDate).slice(5)+'（'+(r.lv.earningsEst?'估計，':'')+'入場後 '+r.eg+' 日）</span>');
     if(r.excl==='plan')tips.push('<span style="color:#ff5d6c">計劃「唔入」</span>');
     if(r.excl==='held')tips.push('<span style="color:var(--faint)">已持倉，唔再買</span>');
     if(r.excl==='rr')tips.push('<span style="color:#ff5d6c">✋ R:R 少過 1，唔建議</span>');

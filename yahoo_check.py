@@ -91,8 +91,14 @@ def nasdaq_check():
                 print(f"  {d} {name}: HTTP {r.status_code}，rows={rows}｜{txt}")
             except Exception as e:
                 print(f"  {d} {name}: 出錯 {type(e).__name__}: {e}")
-    n = len(scan.get_earnings_calendar())
-    print(f"  scan.get_earnings_calendar() 而家攞到：{n} 隻")
+    try:
+        tks = [t.strip() for t in open("sp500_tickers.txt", encoding="utf-8") if t.strip()]
+    except Exception:
+        tks = []
+    em = scan.get_earnings_calendar(tks + ["STZ", "JPM", "DAL"])
+    print(f"  scan.get_earnings_calendar() 而家攞到：{len(em)} 隻（估計 {len(scan.EARNINGS_EST)} 隻）")
+    for t in ("STZ", "DAL", "JPM", "MSCI", "AAPL", "DLTR", "ROIV", "SBUX"):
+        print(f"    {t}: {em.get(t)}{'（估計）' if t in scan.EARNINGS_EST else ''}")
 
 
 def yahoo_earnings_check():
