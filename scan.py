@@ -1246,6 +1246,35 @@ def compute_streaks(closes, highs, lows, volumes,
 # ─────────────────────────────────────────────────────────────
 # 攞數據
 # ─────────────────────────────────────────────────────────────
+def _fill_last_close(meta, raw_t, raw_c, raw_h, raw_l, raw_v):
+    """2026-12-24：Yahoo 收市後幾個鐘（有時去到第二日），最新一條日線嘅 close 係 None（open/high/low/volume 有），
+    fetch_history 會成條跳走 → scan 慢一日（12/16、12/18、12/23 試過，試 4 次都唔得）。
+    meta 有官方收市價 regularMarketPrice（12/23 SPY 734.44；high/low/volume 同 meta 一樣）。
+    只補最後一條，而且要：嗰日已經收咗市（日期 ≤ 最近收市日）+ meta 時間同 bar 係同一日（交易所時區）。"""
+    try:
+        n = len(raw_c)
+        px, rmt = meta.get("regularMarketPrice"), meta.get("regularMarketTime")
+        if not n or raw_c[-1] is not None or px is None or not rmt or len(raw_t) < n or not raw_t[n - 1]:
+            return raw_c, raw_h, raw_l, raw_v
+        if len(raw_h) < n or len(raw_l) < n or len(raw_v) < n:
+            return raw_c, raw_h, raw_l, raw_v
+        off = int(meta.get("gmtoffset") or 0)
+        day = lambda ts: datetime.fromtimestamp(ts + off, timezone.utc).strftime("%Y-%m-%d")
+        bar_day = day(raw_t[n - 1])
+        if day(rmt) != bar_day or bar_day > (_CAP_SESSION or expected_session()):
+            return raw_c, raw_h, raw_l, raw_v
+        px = float(px)
+        raw_c, raw_h, raw_l, raw_v = list(raw_c), list(raw_h), list(raw_l), list(raw_v)
+        raw_c[-1] = px
+        raw_h[-1] = max(v for v in (raw_h[-1], meta.get("regularMarketDayHigh"), px) if v is not None)
+        raw_l[-1] = min(v for v in (raw_l[-1], meta.get("regularMarketDayLow"), px) if v is not None)
+        if raw_v[-1] is None:
+            raw_v[-1] = meta.get("regularMarketVolume") or 0
+        return raw_c, raw_h, raw_l, raw_v
+    except Exception:
+        return raw_c, raw_h, raw_l, raw_v
+
+
 def fetch_history(ticker):
     # 2026-10-04：原本用固定網址 range=5y，Yahoo CDN 成日畀返幾個鐘至一兩日前嘅快取
     #（大約一半 nightly scan 少咗最新 1-2 個交易日）。改用 period1/period2，每次網址唔同 → 唔會中舊快取。
@@ -1270,6 +1299,7 @@ def fetch_history(ticker):
             raw_h = q.get("high", [])
             raw_l = q.get("low", [])
             raw_v = q.get("volume", [])
+            raw_c, raw_h, raw_l, raw_v = _fill_last_close(r0.get("meta") or {}, raw_t, raw_c, raw_h, raw_l, raw_v)
             closes, highs, lows, vols, times, opens = [], [], [], [], [], []
             for i in range(len(raw_c)):
                 if None in (raw_c[i], raw_h[i], raw_l[i], raw_v[i]):

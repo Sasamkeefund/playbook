@@ -195,7 +195,7 @@ document.addEventListener('keydown',e=>{if(e.key==='`'){
   document.body.classList.remove('mobile');document.body.classList.toggle('work',!w);
 }});
 
-let _allOpen=[], _allClosed=[], _ptMode='AUTO', _liveData={}, _macroData=null, _regime={}, _s1Next=[], _s7Next=[], _s6Sig=[], _s3Sig=[], _s5Sig=[], _s1v1Sig=[], _dataSession='';
+let _allOpen=[], _allClosed=[], _ptMode='AUTO', _liveData={}, _macroData=null, _regime={}, _s1Next=[], _s7Next=[], _s6Sig=[], _s3Sig=[], _s5Sig=[], _s1v1Sig=[], _dataSession='', _dataStale=false, _expSession='';
 async function load(){
   const now=new Date();
   const hourKey=now.getFullYear()+''+String(now.getMonth()+1).padStart(2,'0')+String(now.getDate()).padStart(2,'0')+String(now.getHours()).padStart(2,'0');
@@ -221,6 +221,7 @@ async function load(){
     _s5Sig=dataResult.value.s5Signals||[];
     _s1v1Sig=dataResult.value.s1v1Signals||[];
     _dataSession=dataResult.value.dataSession||'';
+    _dataStale=!!dataResult.value.dataStale; _expSession=dataResult.value.expectedSession||'';
   }
   _macroData=(marketResult.status==='fulfilled')?marketResult.value:null;
   renderCurrent();
@@ -664,6 +665,8 @@ function s1NextPanel(openP){
   let h='<div class="panel"><h2>📋 下個交易日掛單（'+nx.length+'）</h2>';
   const mk=_regime[_dataSession], weak=!!(mk&&mk.regime&&mk.regime!=='強');
   if(weak)h+='<div class="warn" style="margin-bottom:8px">⏸ <b>真錢建議暫停 S1</b>：最新交易日大市係「'+mk.regime+'」（SPY $'+mk.spy+'，EMA50 $'+mk.e50+'，EMA200 $'+mk.e200+'）。Paper trade 數據顯示大市唔係「強」嗰陣 S1 多數輸（下面「真錢跟嘅 S1」表會自動更新）。Paper trade 照記。</div>';
+  // 2026-12-24：數據未齊（例如 Yahoo 未出最新收市價）→ 掛單可能係舊訊號，真錢唔好跟
+  if(_dataStale)h+='<div class="warn" style="margin-bottom:8px">⚠️ <b>數據未齊</b>：最新數據只到 '+String(_dataSession).slice(5)+' 收市'+(_expSession&&_expSession!==_dataSession?'（應該有 '+String(_expSession).slice(5)+'）':'')+'。下面嘅掛單可能唔係最新，真錢唔好跟住落單；系統會自己重跑，遲啲再睇。</div>';
   if(!nx.length){_s1Rank=[];return h+'<div class="sub">最新交易日冇 🟢🔵 S1 訊號。</div></div>';}
   h+='<div class="sub" style="margin-bottom:8px">最新交易日收市後嘅 🟢🔵 訊號。下個交易日開市先做開市前 Check：開市價要喺下面「開市範圍」入面（唔可以低過 EMA20，亦唔可以離 Limit 超過 1%），之後跌到 Limit 先成交。成交咗嘅會喺下一次 scan 之後出現喺持倉。<b>錢唔夠買晒</b>：跟「真錢次序」由 #1 開始揀，下面計算機會幫你計每隻買幾多股。</div>';
   const rows=s1RankRows(openP); _s1Rank=rows.filter(r=>r.rank);
@@ -672,6 +675,7 @@ function s1NextPanel(openP){
     const x=r.x, lim=r.lim, lo=Math.max(x.ema20, lim*0.99), hi=lim*1.01, s0=r.s0, s1=x.low*0.99, pl=r.pl;
     const tv='https://www.tradingview.com/chart/?symbol='+encodeURIComponent(String(x.ticker).replace('-','.'));
     const tips=[];
+    if(_dataStale)tips.push('<span style="color:#ff5d6c">⏸ 數據未齊</span>');
     if(weak)tips.push('<span style="color:#ff5d6c">⏸ 大市「'+mk.regime+'」</span>');
     if(r.earn)tips.push('<span style="color:#ff9838">⚠️ 業績 '+String(r.lv.earningsDate).slice(5)+'（入場後 '+r.eg+' 日）</span>');
     if(r.excl==='plan')tips.push('<span style="color:#ff5d6c">計劃「唔入」</span>');
@@ -679,7 +683,7 @@ function s1NextPanel(openP){
     if(r.excl==='rr')tips.push('<span style="color:#ff5d6c">✋ R:R 少過 1，唔建議</span>');
     if(r.dupOf)tips.push('<span style="color:#ff9838">⚠️ 同板塊，'+r.dupOf+' 排先</span>');
     const tipTxt=tips.length?tips.join('<br>'):'<span style="color:#2ee6a6">✅ 符合</span>';
-    const rrTxt=r.rr!=null?'<br><span style="font-size:10px;color:var(--faint);white-space:nowrap">R:R '+r.rr.toFixed(1)+'</span>':'';
+    const rrTxt=r.rr!=null?'<br><span style="font-size:10px;color:var(--faint);white-space:nowrap">R:R '+r.rr.toFixed(2)+'</span>':'';
     const rk=r.rank?'<b style="font-size:15px">#'+r.rank+'</b>'+rrTxt
       :r.excl==='rr'?'<span style="color:#ff5d6c;font-size:11px">唔建議</span>'+rrTxt
       :'<span style="font-size:11px;color:var(--faint)">唔排<br>（'+({earn:'業績前',held:'已持倉',plan:'計劃唔入'})[r.excl]+'）</span>';
@@ -715,7 +719,8 @@ function s1CalcPanel(){
   const mk=_regime[_dataSession], weak=!!(mk&&mk.regime&&mk.regime!=='強');
   const inp=(k,label,ph,step)=>'<div><label class="sub">'+label+'</label><input type="number" min="0" step="'+step+'" placeholder="'+ph+'" value="'+(_load('s1c_'+k)||'')+'" oninput="s1CalcSet(\''+k+'\',this.value)" style="width:100%;padding:8px;background:var(--surface-2);border:1px solid var(--border);border-radius:8px;color:var(--text)"></div>';
   let h='<div class="panel"><h2>🧮 股數計算機（真錢用）</h2>';
-  if(weak)h+='<div class="warn" style="margin:0 0 10px">⏸ 今日大市「'+mk.regime+'」，真錢唔落 S1。下面只係示範點計。</div>';
+  if(_dataStale)h+='<div class="warn" style="margin:0 0 10px">⏸ 數據未齊（只到 '+String(_dataSession).slice(5)+' 收市），真錢唔落 S1。下面只係示範點計。</div>';
+  else if(weak)h+='<div class="warn" style="margin:0 0 10px">⏸ 今日大市「'+mk.regime+'」，真錢唔落 S1。下面只係示範點計。</div>';
   h+='<div class="sub" style="margin-bottom:10px">填你嘅本金（美金；港幣 ÷ 7.8），會跟「真錢次序」由 #1 開始計每隻買幾多股；現金唔夠買嗰隻就跳去下一隻。止蝕用 0% 組（前底）。你填嘅數只會留喺呢部機，唔會上載。</div>'
     +'<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px">'
     +inp('cap','本金（US$）','例如 20000','100')
@@ -741,7 +746,7 @@ function s1CalcOut(){
     if(sk)st='<span style="color:var(--faint)">已跳過</span>';
     else if(sh<1)st='<span style="color:#ff9838">'+(byRisk<1?'本金太細：買 1 股都蝕 $'+rps.toFixed(2)+'，超過每單上限':'1 股都超過「每隻最多用」')+'</span>';
     else if(used+cost>cash+0.005)st='<span style="color:var(--faint)">💤 現金唔夠，唔落</span>';
-    else{go=true;used+=cost;n++;loss+=ls;st=weak?'<span style="color:var(--faint)">⏸ 強市先落</span>':'<span style="color:#2ee6a6">✅ 落單</span>';}
+    else{go=true;used+=cost;n++;loss+=ls;st=_dataStale?'<span style="color:var(--faint)">⏸ 數據未齊</span>':weak?'<span style="color:var(--faint)">⏸ 強市先落</span>':'<span style="color:#2ee6a6">✅ 落單</span>';}
     t+='<tr'+(sk?' style="opacity:.5"':'')+'><td class="mono" style="text-align:center"><b>#'+r.rank+'</b></td><td><b>'+tk+'</b></td>'
       +'<td style="text-align:center"><input type="checkbox"'+(sk?' checked':'')+' onchange="s1CalcSkip(\''+tk+'\',this.checked)"></td>'
       +'<td style="font-size:12px">'+st+'</td>'
@@ -752,7 +757,7 @@ function s1CalcOut(){
       +'<td class="mono">'+(go?usd(used):'—')+'</td></tr>';
   });
   t+='</tbody></table></div>';
-  t+='<div class="sub" style="margin-top:10px;line-height:1.7"><b>'+(weak?'如果係強市：會落 ':'今日落 ')+n+' 張單</b>，用 '+usd(used)+'（可用現金 '+(used/cash*100).toFixed(0)+'%）。如果全部中止蝕，總共蝕 '+usd(loss)+'（本金 '+(loss/cap*100).toFixed(1)+'%）。'
+  t+='<div class="sub" style="margin-top:10px;line-height:1.7"><b>'+(_dataStale?'數據未齊，唔好落；數據齊咗會落 ':weak?'如果係強市：會落 ':'今日落 ')+n+' 張單</b>，用 '+usd(used)+'（可用現金 '+(used/cash*100).toFixed(0)+'%）。如果全部中止蝕，總共蝕 '+usd(loss)+'（本金 '+(loss/cap*100).toFixed(1)+'%）。'
     +(risk>1?'<br><span style="color:#ff9838">⚠️ 每單蝕超過本金 1%：新手建議頭 20 張用 0.5%。</span>':'')
     +'<br>• 開市時逐隻做開市前 Check。開市價唔喺「開市範圍」就喺嗰行剔「跳過」，啲現金會自動留俾下一隻。'
     +'<br>• 「到咗每隻上限」：止蝕好近，照風險計會買好多股，所以用「每隻最多用」限住，防裂口低開蝕超預算。'
