@@ -95,6 +95,65 @@ def nasdaq_check():
     print(f"  scan.get_earnings_calendar() 而家攞到：{n} 隻")
 
 
+def yahoo_earnings_check():
+    """2026-12-24：試 Yahoo 嘅業績日期（v7 quote，要 cookie + crumb）做 NASDAQ 嘅替代。crumb 唔 print。"""
+    print("\n=== Yahoo 業績日期（v7 quote）")
+    s = requests.Session()
+    s.headers.update({"User-Agent": scan.YF_HEADERS["User-Agent"]})
+    try:
+        r1 = s.get("https://fc.yahoo.com", timeout=10)
+        print(f"  fc.yahoo.com：HTTP {r1.status_code}，cookie={sorted(s.cookies.keys())}")
+    except Exception as e:
+        print(f"  fc.yahoo.com 出錯：{type(e).__name__}")
+    try:
+        r2 = s.get("https://query1.finance.yahoo.com/v1/test/getcrumb", timeout=10)
+        crumb = r2.text.strip()
+        print(f"  getcrumb：HTTP {r2.status_code}，crumb 長度 {len(crumb)}")
+    except Exception as e:
+        print(f"  getcrumb 出錯：{type(e).__name__}")
+        return
+    d = lambda v: datetime.fromtimestamp(v, timezone.utc).strftime("%Y-%m-%d") if v else "—"
+    sample = ["JPM", "DAL", "STZ", "AAPL", "MSFT", "DLTR", "ROIV", "SN", "VLTO", "SO", "MSCI", "OMC",
+              "TSN", "CMG", "BDX", "RSG", "WEC", "SBUX", "ABBV", "AMGN", "ALL", "EXR", "COR"]
+    r3 = s.get("https://query1.finance.yahoo.com/v7/finance/quote",
+               params={"symbols": ",".join(sample), "crumb": crumb}, timeout=15)
+    print(f"  v7 quote：HTTP {r3.status_code}")
+    try:
+        res = (r3.json().get("quoteResponse") or {}).get("result") or []
+    except Exception:
+        print("  " + r3.text[:200])
+        return
+    for q in res:
+        print(f"    {q.get('symbol'):6} 業績 {d(q.get('earningsTimestamp'))}（範圍 {d(q.get('earningsTimestampStart'))} → "
+              f"{d(q.get('earningsTimestampEnd'))}，估計={q.get('isEarningsDateEstimate')}）")
+    # 成個 S&P 500：幾多隻有日期、未來 30 日幾多隻
+    try:
+        tks = [t.strip() for t in open("sp500_tickers.txt", encoding="utf-8") if t.strip()]
+    except Exception:
+        tks = []
+    now = datetime.now(timezone.utc).timestamp()
+    have = soon = past = n = 0
+    for i in range(0, len(tks), 100):
+        chunk = [t.replace(".", "-") for t in tks[i:i + 100]]
+        try:
+            rr = s.get("https://query1.finance.yahoo.com/v7/finance/quote",
+                       params={"symbols": ",".join(chunk), "crumb": crumb}, timeout=20)
+            for q in (rr.json().get("quoteResponse") or {}).get("result") or []:
+                n += 1
+                ts = q.get("earningsTimestamp") or q.get("earningsTimestampStart")
+                if ts:
+                    have += 1
+                    if ts < now - 86400:
+                        past += 1
+                    elif ts < now + 30 * 86400:
+                        soon += 1
+        except Exception as e:
+            print(f"  第 {i // 100 + 1} 批出錯：{type(e).__name__}")
+        time.sleep(0.5)
+    print(f"  S&P 500：問咗 {len(tks)} 隻、返到 {n} 隻；有業績日 {have} 隻（未來 30 日 {soon} 隻、仲係舊日子 {past} 隻）")
+
+
 if __name__ == "__main__":
     main()
     nasdaq_check()
+    yahoo_earnings_check()
