@@ -1,0 +1,21 @@
+name: Yahoo Check (read-only)
+
+# 只讀檢查 Yahoo 最新日 K 線嘅時間戳同成交量（睇 scan 會唔會錯剪最新一日）。唔會改任何嘢，淨係人手撳先行。
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install deps
+        run: pip install requests
+      - name: Check Yahoo bars
+        run: python yahoo_check.py
