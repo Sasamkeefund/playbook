@@ -15,6 +15,7 @@ Phase 1.5 升級：加埋 Bonus 條件（b1-b5）計分
 """
 
 import json
+import os
 import time
 import sys
 from datetime import datetime, timezone, timedelta
@@ -2719,6 +2720,11 @@ def get_forex_s1_data(forex_charts):
 def main():
     global _TARGET_SESSION, _CAP_SESSION
     want = expected_session()
+    # 2026-12-24：人手補跑舊一日（例如數據卡咗兩日，要逐日補返 S1 掛單）：GitHub → Run workflow → as_of
+    as_of = (os.environ.get("SCAN_AS_OF") or "").strip()
+    if as_of and as_of < want:
+        print(f"人手指定數據日：{as_of}（而家最近收市日係 {want}）")
+        want = as_of
     _CAP_SESSION = want          # 成次 scan 用同一個收市日界線（唔會中途過咗 16:15 而唔一致）
     load_spy()
     spy_last = _last_bar_date({"time": _SPY_TC[0]}) if _SPY_TC else None

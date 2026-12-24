@@ -5,6 +5,11 @@ on:
     - cron: '17 22 * * 1-5'   # 2026-12-07：避開整點（GitHub 整點最多人用，最易遲）
     - cron: '47 9 * * 2-6'    # 2026-12-14：後備（12/12 星期五 GitHub 跳咗冇行）；同一日做過嘅唔會重複記單
   workflow_dispatch:
+    inputs:
+      as_of:
+        description: '人手補跑舊一日（YYYY-MM-DD；平時留空）'
+        required: false
+        default: ''
 
 # 同一時間只行一個（同 paper.yml 共用）：兩邊同時寫 Google Sheet 可能會記重複
 concurrency:
@@ -30,6 +35,8 @@ jobs:
         run: pip install requests
 
       - name: Run scanner (S1-S7)
+        env:
+          SCAN_AS_OF: ${{ github.event.inputs.as_of }}
         # 2026-10-09：Yahoo 有時未出齊最新交易日（10/8 朝得三成股票有 10/7 數據，嗰日 S1 / S7 訊號冇計到）。
         # 數據未齊（dataStale）就等 30 分鐘成個重跑，最多 4 次；重跑前還原上一晚嘅 data.json / charts.json，
         # 等 S1 / S7 掛單照樣用上一晚完整嘅數據計。
