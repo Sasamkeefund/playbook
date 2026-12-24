@@ -51,6 +51,7 @@ def main():
             continue
         m = r0.get("meta", {})
         print(f"  exchangeTimezoneName={m.get('exchangeTimezoneName')}  regularMarketTime={fmt(m.get('regularMarketTime'))}")
+        print("  meta：" + "，".join(f"{k}={v}" for k, v in m.items() if not isinstance(v, (dict, list))))
         reg = ((m.get("currentTradingPeriod") or {}).get("regular") or {})
         print(f"  今日交易時段：{fmt(reg.get('start'))} → {fmt(reg.get('end'))}")
         ts = r0.get("timestamp", [])
@@ -59,7 +60,7 @@ def main():
         for i in range(max(0, len(ts) - 5), len(ts)):
             vals = {k: (q.get(k) or [None] * len(ts))[i] for k in ("open", "high", "low", "close", "volume")}
             cl = vals["close"]
-            print(f"    {fmt(ts[i])}  close={round(cl, 2) if cl is not None else None}  volume={vals['volume']}"
+            print(f"    {fmt(ts[i])}  open={vals['open']}  high={vals['high']}  low={vals['low']}  close={cl}  volume={vals['volume']}"
                   f"  UTC日={datetime.fromtimestamp(ts[i], timezone.utc):%m-%d}  紐約日={datetime.fromtimestamp(ts[i], NY):%m-%d}")
         h = scan.fetch_history(tk)
         if h:
